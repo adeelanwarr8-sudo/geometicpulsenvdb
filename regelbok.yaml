@@ -1,0 +1,141 @@
+# GeometicPulse – regelbok (rulebook)
+# ------------------------------------------------------------------
+# All rules, thresholds, allowed values and attribute aliases live here,
+# so a new data product or rule means editing this file, not the code.
+# This mirrors the NVDB metamodel idea (feature types and value domains
+# described as data, see "NVDB – Översiktlig informationsmodell", ch. 7).
+#
+# Sources for allowed values:
+#   - Dataproduktspecifikation ISA v4.0 (Högsta tillåtna hastighet)
+#   - Dataproduktspecifikation Tillgänglighetsvägnät v3.0 (Väghållare, Nättyp,
+#     Funktionell vägklass, Slitlager)
+#   - Values observed in a Lastkajen GeoPackage extract (GCM-vägtyp).
+# Thresholds marked "demo" are GeometicPulse defaults, not official NVDB limits.
+
+version: "0.1"
+
+# Canonical delivery schema that supplier columns are mapped onto.
+attributes:
+  nattyp:
+    label_sv: Nättyp
+    label_en: Network type
+    nvdb_layer: Vägtrafiknät
+    nvdb_field: Nattyp
+    domain: [bilnät, cykelnät, gångnät, färjenät]
+    aliases: [nattyp, nättyp, nattyp_, typ, vagtyp, vägtyp, network, network_type, type,
+              natverk, nätverk, trafiknat, trafiknät, kategori]
+    value_aliases:
+      bilnät: [bil, bilväg, bilvag, bilvägar, gata, körbana, korbana, car, road, 1]
+      cykelnät: [cykel, cykelväg, cykelvag, gc, gc-väg, gc-vag, gcm, gång- och cykelväg, bike, cycle, 2]
+      gångnät: [gång, gang, gångväg, gangvag, trottoar, gångbana, gangbana, walk, footway, pedestrian, 4]
+      färjenät: [färja, farja, färjeled, ferry, 3]
+  gatunamn:
+    label_sv: Gatunamn
+    label_en: Street name
+    nvdb_layer: Gatunamn
+    nvdb_field: Namn
+    aliases: [gatunamn, gata, gatu_namn, gata_namn, namn, name, street, street_name, vagnamn, vägnamn, adressomrade]
+  vaghallartyp:
+    label_sv: Väghållartyp
+    label_en: Road owner type
+    nvdb_layer: Väghållare
+    nvdb_field: Vaghallartyp
+    domain: [statlig, kommunal, enskild]
+    aliases: [vaghallartyp, väghållartyp, vaghallare, väghållare, huvudman, owner, owner_type, agare, ägare, vaghallare_typ]
+    value_aliases:
+      statlig: [stat, staten, trafikverket, state, 1]
+      kommunal: [kommun, kommunen, municipal, 2]
+      enskild: [privat, samfällighet, samfallighet, vägförening, vagforening, private, 3]
+  vaghallarnamn:
+    label_sv: Väghållarnamn
+    label_en: Road owner name
+    nvdb_layer: Väghållare
+    nvdb_field: Vaghallarnamn
+    aliases: [vaghallarnamn, väghållarnamn, huvudman_namn, agarnamn, owner_name, forvaltare, förvaltare]
+  gcm_typ:
+    label_sv: GCM-vägtyp
+    label_en: Walking/cycling path type
+    nvdb_layer: GCM-vägtyp
+    nvdb_field: Gcm_typ
+    domain: [Gångbana, Gång- och cykelbana, Cykelbana, Cykelfält, Trappa, Övergångsställe,
+             Cykelpassage, Cykelöverfart, Cykelpassage och övergångsställe,
+             Cykelöverfart och övergångsställe, Gatupassage utan utmärkning,
+             Torg/Öppen yta, Annan cykelbar förbindelse, Annan ej cykelbar förbindelse]
+    aliases: [gcm_typ, gcmtyp, gcm, gc_typ, gctyp, gcm_vagtyp, path_type]
+  slitlager:
+    label_sv: Slitlager
+    label_en: Surface
+    nvdb_layer: Slitlager
+    nvdb_field: Slitlagertyp
+    domain: [belagd, grus]
+    aliases: [slitlager, belaggning, beläggning, ytbelaggning, ytbeläggning, surface, yta]
+    value_aliases:
+      belagd: [asfalt, asphalt, betong, sten, gatsten, paved, bituminös, oljegrus, 1]
+      grus: [gravel, grusväg, 2]
+  hastighet:
+    label_sv: Hastighetsgräns
+    label_en: Speed limit
+    nvdb_layer: Hastighetsgräns
+    nvdb_field: Hogsta_tillatna_hastighet
+    domain: ["gångfart", "20", "30", "40", "50", "60", "70", "80", "90", "100", "110", "120", "varierande"]
+    aliases: [hastighet, hastighetsgrans, hastighetsgräns, hast, hast_kmh, fart, speed, speed_limit, maxspeed, max_speed, speed_kph]
+    value_aliases:
+      gångfart: ["5", "7", gangfart, walking]
+      varierande: ["1000", variable]
+    info_only: true     # speed limits come from traffic regulations (RDT/STFS), not from deliveries
+
+# Which attributes are required for which network type.
+# level: fel (error, blocks registration) | varning (warning)
+mandatory:
+  bilnät:
+    - {attr: vaghallartyp, level: fel}
+    - {attr: gatunamn, level: varning, when: {vaghallartyp: kommunal}}   # municipal streets should be named
+    - {attr: slitlager, level: varning}
+  cykelnät:
+    - {attr: vaghallartyp, level: fel}
+    - {attr: gcm_typ, level: fel}
+  gångnät:
+    - {attr: vaghallartyp, level: fel}
+    - {attr: gcm_typ, level: fel}
+  "*":
+    - {attr: nattyp, level: fel}
+
+# Geometry and topology checks. Names follow the quality model in
+# "NVDB – Översiktlig informationsmodell" (KvalitetVägnät), values are demo defaults.
+qa:
+  min_lank_langd_m: 1.0          # minLänkLängd (demo)
+  min_vektor_langd_m: 0.05       # minVektorLängd – shorter = duplicate vertex (demo)
+  max_vektor_langd_m: 500.0      # maxVektorLängd (demo)
+  max_vinkel_grader: 150.0       # maxVinkel – turn sharper than this = spike (demo)
+  nod_tolerans_m: 0.10           # endpoints closer than this count as connected
+  glapp_tolerans_m: 3.0          # endpoint within this distance of another line but not connected = gap/undershoot
+  overshoot_tolerans_m: 3.0      # line continuing less than this past a junction = overshoot
+  overlapp_min_m: 1.0            # shared length above this = duplicate/overlapping links
+
+# Change detection against the reference network.
+compare:
+  match_tolerans_m: 2.0          # buffer around reference links
+  andel_befintlig: 0.90          # >= this share inside buffer = existing geometry
+  andel_ny: 0.10                 # <= this share inside buffer = new road
+  max_avvikande_langd_m: 5.0     # off-network length below this still counts as existing geometry
+  borttagen_andel: 0.10          # reference piece covered less than this = possibly removed
+
+# Coordinate systems tried when a delivery has no (or a doubtful) CRS.
+crs_candidates:
+  - {epsg: 3006, name: "SWEREF 99 TM"}
+  - {epsg: 3007, name: "SWEREF 99 12 00"}
+  - {epsg: 3008, name: "SWEREF 99 13 30"}
+  - {epsg: 3009, name: "SWEREF 99 15 00"}
+  - {epsg: 3010, name: "SWEREF 99 16 30"}
+  - {epsg: 3011, name: "SWEREF 99 18 00"}
+  - {epsg: 3012, name: "SWEREF 99 14 15"}
+  - {epsg: 3013, name: "SWEREF 99 15 45"}
+  - {epsg: 3014, name: "SWEREF 99 17 15"}
+  - {epsg: 3015, name: "SWEREF 99 18 45"}
+  - {epsg: 3016, name: "SWEREF 99 20 15"}
+  - {epsg: 3017, name: "SWEREF 99 21 45"}
+  - {epsg: 3018, name: "SWEREF 99 23 15"}
+  - {epsg: 3021, name: "RT90 2.5 gon V"}
+  - {epsg: 4326, name: "WGS 84 (lat/long)"}
+
+target_crs: 3006

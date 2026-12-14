@@ -1,0 +1,20 @@
+typ,objekt_id,beskrivning
+borttagen,BOT-0011,Högvretsvägen saknas i leveransen
+andrat_namn,BOT-0012,Gatunamn 'Högvretsvägen' -> 'Högvvretsvägen'
+saknar_gatunamn,BOT-0105,Gatunamn saknas på kommunal gata
+saknar_vaghallare,BOT-0023,Huvudman saknas
+ogiltigt_varde,BOT-0030,HAST_KMH = 35 (ej tillåtet värde)
+ogiltigt_varde,BOT-0214,GCM_TYP = 'Gångstråk' (ej tillåtet värde)
+hastighet_info,BOT-0031,HAST_KMH 50 -> 30 (avviker från trafikföreskrift)
+andrad_vaghallare,BOT-0033,Huvudman Enskild -> Kommun
+andrad_geometri,BOT-0050,Mittpartiet flyttat ca 6–8 m (kurvrätning)
+ny_vag,NY-0001,"Ny gata, korrekt ansluten"
+ny_vag,NY-0002,Ny gata
+glapp,NY-0002,"Startpunkten ligger 1,5 m från befintlig gata (ej ansluten)"
+ny_vag,NY-0003,Ny GC-passage
+korsning_utan_nod,NY-0003,Korsar gata utan gemensam nod
+overshoot,BOT-0215,Linjen fortsätter 2 m förbi korsningen
+dubblett,BOT-0213-KOPIA,Dubblett av BOT-0213
+spik,BOT-0217,Spik (fel brytpunkt) i geometrin
+kort_lank,NY-0004,"Länk kortare än minsta länklängd (0,45 m)"
+crs,-,Filen saknar koordinatsystem; koordinaterna är i SWEREF 99 18 00 (EPSG:3011)
