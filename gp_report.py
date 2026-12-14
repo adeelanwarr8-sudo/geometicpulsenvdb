@@ -113,6 +113,7 @@ def qa_json(case, errors, changes, crs_info, mapping) -> str:
         "ready_for_registration": case.ready_for_registration,
         "local_officer_approved": case.data_kontrollerat,
         "approval_scope": "local_prototype_only",
+        "intake_scope": getattr(case, "intake_manifest", {}),
         "koordinatsystem": crs_info, "attributmappning": mapping,
         "sammanfattning": {k: int((errors["niva"] == k).sum()) if len(errors) else 0 for k in ("fel", "varning", "info")},
         "forandringar": changes,

@@ -23,6 +23,7 @@ class Arende:
     komplettering_begard: bool = False
     handlaggare: str = ""
     logg: list[tuple[str, str]] = field(default_factory=list)
+    intake_manifest: dict = field(default_factory=dict)
 
     @classmethod
     def new(cls, leverantor: str, filnamn: str, handlaggare: str = "") -> "Arende":
@@ -66,3 +67,26 @@ class Arende:
         else:
             self.data_kontrollerat = False
             self.log(f"Leveranskontroll: {n_errors} fel som kräver komplettering")
+
+
+def invalidate_intake_processing(state) -> None:
+    """Clear all technical results and local approval when intake scope changes.
+
+    This is also used while a new selection is pending confirmation, so returning
+    to a previous selection cannot resurrect an approved result.
+    """
+    case = state.get("case")
+    if case is not None:
+        case.revoke_approval()
+        case.validation_completed = False
+        case.blocking_errors = None
+        case.intake_manifest = {}
+        case.komplettering_begard = False
+    for key in ("result", "crs", "colmap", "overrides", "suggest", "crs_choice", "manual",
+                "bad_manual", "fix", "prof_loaded", "run_key", "crs_key", "map_html_cache",
+                "export_cache", "letter_drafts", "fix_revision", "prof", "qa_flt"):
+        state.pop(key, None)
+    for key in list(state.keys()):
+        if isinstance(key, str) and key.startswith(("map_", "ov_", "ed_", "qa_list", "fixopt_", "letter_", "crs_widget_")):
+            del state[key]
+    state["page"] = 0

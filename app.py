@@ -18,7 +18,7 @@ import pandas as pd
 import streamlit as st
 from streamlit.components.v1 import html as component_html
 
-from gp_case import STATUS_EN, STATUSES, Arende
+from gp_case import STATUS_EN, STATUSES, Arende, invalidate_intake_processing
 from gp_crs import detect
 from gp_i18n import LEVEL_SV_EN, STATUS_LABEL, t, translate_log, translate_note, display_fix_log, registration_view, qa_message
 from gp_mapping import (profile_from_json, profile_to_json, suggest_mapping, unmapped_values,
@@ -673,25 +673,21 @@ if src[0] == "demo":
     fbytes = (DATA / fname).read_bytes()
 else:
     fname, fbytes = src[1], src[2]
-file_key = digest(fbytes, fname)
+file_key = digest(src[0], fbytes, fname)
 
 if ss.get("file_key") != file_key:
+    invalidate_intake_processing(ss)
     try:
         delivery = read_bytes(fbytes, fname)
     except (DeliveryError, ValueError, OSError, zipfile.BadZipFile) as exc:
         st.error(f"{t('read_error', L)}: {exc}")
         st.stop()
     ss.file_key = file_key
+    ss.pop("intake_scope_key", None)
     ss.delivery = delivery
     ss.case = Arende.new(ss.supplier, fname, ss.officer)
-    ss.pop("colmap", None)
-    ss.pop("overrides", None)
-    ss.pop("crs_choice", None)
-    for key in ("manual", "bad_manual", "fix", "prof_loaded", "run_key", "crs_key", "map_html_cache", "export_cache", "letter_drafts"):
-        ss.pop(key, None)
-    for k_ in [k_ for k_ in ss.keys() if isinstance(k_, str) and k_.startswith(("map_", "ov_", "ed_", "qa_list", "fixopt_"))]:
-        del ss[k_]
-    ss.page = 0
+    ss.pop("intake_confirm_" + file_key, None)
+    ss.pop("intake_coverage_" + file_key, None)
 
 delivery = ss.delivery
 case: Arende = ss.case
@@ -699,7 +695,107 @@ if (case.leverantor, case.handlaggare) != (ss.supplier, ss.officer):
     case.revoke_approval()
 
 case.leverantor, case.handlaggare = ss.supplier, ss.officer
-raw = delivery.combined()
+# Source inventory and explicit road-network scope (NVDB route only).
+confirm_key = "intake_confirm_" + file_key
+coverage_key = "intake_coverage_" + file_key
+
+def pending_intake():
+    with case_slot:
+        st.caption(tt("AKTIVT ÄRENDE", "ACTIVE CASE"))
+        st.markdown(f"**{case.arende_id}**")
+        st.caption(tt("Inväntar leveransomfattning", "Awaiting intake scope"))
+    with nav_slot:
+        st.caption(tt("ARBETSFLÖDE", "WORKFLOW"))
+        for idx, label in enumerate(t("tabs", L)):
+            st.button(label, disabled=True, key=f"pending_intake_step_{idx}", width="stretch")
+    footer(L)
+    st.stop()
+
+def on_intake_layer_change():
+    # Callback runs before the next render. Never keep confirmation/approval
+    # when layer membership changes, even if the user later returns to it.
+    ss[confirm_key] = False
+    ss[coverage_key] = False
+    invalidate_intake_processing(ss)
+
+with st.expander(tt("Leveransomfattning och källinventering", "Delivery scope and source inventory"),
+                 expanded=src[0] != "demo" and not ss.get(confirm_key, False)):
+    st.caption(tt("Källobjekt bevaras separat. Välj endast lager som representerar vägnätet, inte linjeformiga företeelser.",
+                  "Source records are retained separately. Select only layers representing the road network, not linear road features (företeelser)."))
+    st.caption(f"SHA-256: {delivery.source_sha256}")
+    inventory_rows = [{tt("Lager", "Layer"): r["layer"], tt("Källobjekt", "Source rows"): r["source_rows"],
+                       tt("Linjer", "Eligible lines"): r["eligible_line_rows"],
+                       tt("Tom/saknad geometri", "Empty/missing geometry"): r["empty_geometry_rows"] + r["missing_geometry_rows"],
+                       tt("Övriga geometrier", "Other geometries"): r["nonline_rows"],
+                       tt("Z-objekt", "Z rows"): r["z_rows"], "CRS": r["crs"],
+                       tt("Lässtatus", "Read status"): r["read_status"]} for r in delivery.inventory]
+    st.dataframe(pd.DataFrame(inventory_rows), hide_index=True, width="stretch")
+    st.download_button(tt("Hämta ursprunglig leverans", "Download original delivery"), fbytes,
+                       file_name=Path(fname).name, mime="application/octet-stream", on_click="ignore",
+                       key="intake_original_" + file_key)
+    if not delivery.layers:
+        st.warning(tt("Inga läsbara, icke-tomma linjeobjekt för vägnätskontrollen. Källinventeringen kan granskas; ingen validering har utförts.",
+                      "No readable non-empty line objects for road-network checks. Review the source inventory; no validation has been performed."))
+        st.download_button(tt("Hämta källinventering", "Download source inventory"),
+                           json.dumps({"source_sha256": delivery.source_sha256, "source_filename": fname, "layers": delivery.inventory}, ensure_ascii=False, indent=2),
+                           file_name="source_inventory.json", mime="application/json", on_click="ignore")
+        invalidate_intake_processing(ss)
+        pending_intake()
+    eligible = list(delivery.layers)
+    if src[0] == "demo":
+        chosen = eligible
+    else:
+        chosen = st.multiselect(tt("Vägnätslager för kontroll", "Road-network layers to check"), eligible,
+                                default=eligible if len(eligible) == 1 else [], key="intake_layers_" + file_key,
+                                on_change=on_intake_layer_change)
+    scope_key = digest(file_key, chosen)
+    if ss.get("intake_scope_key") != scope_key:
+        invalidate_intake_processing(ss)
+        ss.intake_scope_key = scope_key
+    if not chosen:
+        st.info(tt("Välj minst ett vägnätslager.", "Select at least one road-network layer."))
+        pending_intake()
+    try:
+        manifest = delivery.manifest(chosen)
+        raw = delivery.combined(chosen)
+    except DeliveryError as exc:
+        invalidate_intake_processing(ss)
+        st.error(str(exc))
+        pending_intake()
+    if src[0] != "demo":
+        confirmed = st.checkbox(tt("Jag bekräftar att valda lager är vägnät och att kontrollen gäller endast den valda 2D-vyn.",
+                                   "I confirm that the selected layers are road network and that checks cover only the selected 2D view."),
+                                key=confirm_key)
+        complete_area = st.checkbox(tt("Bekräfta fullständig vägnätstäckning i leveransområdet för jämförelse av möjliga borttagningar.",
+                                       "Confirm complete road-network coverage of the delivery area for possible-removal comparison."),
+                                    key=coverage_key, disabled=manifest["partial_road_scope"])
+        full_cov = bool(full_cov and complete_area and not manifest["partial_road_scope"])
+    else:
+        confirmed = True
+    manifest["possible_removal_detection_enabled"] = bool(full_cov and confirmed)
+    manifest["road_scope_confirmed"] = bool(confirmed)
+    st.download_button(tt("Hämta leveransmanifest", "Download intake manifest"),
+                       json.dumps(manifest, ensure_ascii=False, indent=2), file_name="intake_manifest.json",
+                       mime="application/json", on_click="ignore", key="intake_manifest_" + file_key)
+    st.download_button(tt("Hämta spårbarhet för arbetsrader", "Download intake row crosswalk"),
+                       delivery.lineage(chosen, raw).to_csv(index=False).encode("utf-8-sig"),
+                       file_name="intake_row_crosswalk.csv", mime="text/csv", on_click="ignore", key="intake_lineage_" + file_key)
+    st.caption(tt("Spårbarheten gäller arbetsrader före rättning. Lokala arbets-ID är inte NVDB-OID.",
+                  "The crosswalk covers working rows before correction. Local working IDs are not NVDB OIDs."))
+    if not confirmed:
+        invalidate_intake_processing(ss)
+        pending_intake()
+case.intake_manifest = manifest
+intake_scope_notice = (tt("Omfattning: valda vägnätslinjer i en 2D-arbetsvy; övriga källobjekt och Z-värden är inte validerade.\n",
+                          "Scope: selected road lines in a 2D working view; other source records and Z values have not been validated.\n")
+                       + ", ".join(chosen) + "\n\n")
+if src[0] != "demo":
+    st.caption(tt("Kontrollen omfattar endast valda vägnätslinjer. Ursprunglig geometri, övriga lager och Z-värden ingår inte i den tekniska 2D-kontrollen.",
+                  "Checks cover selected road lines only. Original geometry, other layers and Z values are not part of the technical 2D checks."))
+    if not full_cov:
+        st.caption(tt("Kontroll av möjliga borttagningar är avstängd: fullständig täckning är inte bekräftad eller omfattningen är begränsad.",
+                      "Possible-removal detection is disabled: complete coverage is not confirmed or the scope is partial."))
+file_key = scope_key
 
 # ------------------------------------------------------------------ CRS + mapping (computed up-front)
 crs_key = digest(file_key, ref_identity)
@@ -991,10 +1087,10 @@ with st.container(key=f"gp-stage-{PAGE}-{run_key[:10]}"):
         st.caption(t("map_note", L))
         i1, i2, i3, i4 = st.columns(4)
         i1.markdown(f"**{t('format', L)}**  \n{delivery.fmt}")
-        i2.markdown(f"**{t('declared_crs', L)}**  \n{delivery.declared_crs or t('none', L)}")
+        i2.markdown(f"**{t('declared_crs', L)}**  \n{raw.crs.to_string() if raw.crs is not None else t('none', L)}")
         i3.markdown(f"**{t('has_z', L)}**  \n{t('yes', L) if delivery.has_z else t('no', L)}")
         i4.markdown(f"**{t('layers', L)}**  \n" + "  \n".join(f"`{n_}` – {len(g_)} {t('features', L)}"
-                                                                 for n_, g_ in delivery.layers.items()))
+                                                                 for n_, g_ in delivery.layers.items() if n_ in chosen))
         if delivery.notes:
             with st.expander(t("notes", L)):
                 for n_ in delivery.notes:
@@ -1247,6 +1343,7 @@ with st.container(key=f"gp-stage-{PAGE}-{run_key[:10]}"):
                              width="stretch", hide_index=True)
             notice = correction_notice(case, flog, active.errors, crs_fix_text if fix["opts"].get("crs") else None, REF.name,
                                        lang=L, rulebook=RB, crs_open=(crs_open if L == "sv" else crs_note_en if crs_open else None))
+            notice = intake_scope_notice + notice
             qtext_fix = qa_json(case, report_errors, counts, {"angivet": crs_info["declared"], "valt": int(ss.crs_choice),
                                                               "status": "rattat" if fix["opts"].get("crs") and not crs_open else crs_info["status"]},
                                 ss.colmap)
@@ -1327,6 +1424,7 @@ with st.container(key=f"gp-stage-{PAGE}-{run_key[:10]}"):
             letter = completion_letter(case, res.errors, crs_note if L == "sv" else crs_note_en, counts, res.cmp.removed, REF.name,
                                        lang=L, rulebook=RB)
             st.markdown(f"**{t('letter_head', L) if n_err else t('letter_ok_head', L)}**")
+        letter = intake_scope_notice + letter
         if L == "en":
             st.caption("English correspondence is a draft. Official NVDB product names, domain values and exported field names remain Swedish. Switch to Swedish for the Swedish supplier draft.")
         letter_token = digest(run_key, ss.get("fix_revision", 0), case.leverantor, case.handlaggare, date.today().isoformat(), L)

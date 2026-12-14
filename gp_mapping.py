@@ -99,13 +99,38 @@ def find_id_column(gdf: gpd.GeoDataFrame) -> str | None:
     return None
 
 
+def working_object_ids(gdf: gpd.GeoDataFrame) -> list[str]:
+    """Unique local row identifiers, not persistent NVDB OIDs.
+
+    Keep unambiguous supplier IDs unchanged. Disambiguate missing or repeated
+    IDs (including multipart working rows) without rewriting source attributes.
+    """
+    idc = find_id_column(gdf)
+    if idc is None:
+        return [f"L{i+1:04d}" for i in range(len(gdf))]
+    raw = gdf[idc]
+    ids = raw.astype(str)
+    valid = ~raw.map(is_blank) & ~ids.duplicated(keep=False)
+    reserved = set(ids)
+    out = []
+    for i, (value, keep) in enumerate(zip(ids, valid)):
+        if keep:
+            out.append(value)
+            continue
+        candidate = f"GP-ROW-{i+1:06d}"
+        while candidate in reserved:
+            candidate += "-LOCAL"
+        reserved.add(candidate)
+        out.append(candidate)
+    return out
+
+
 def apply_mapping(gdf: gpd.GeoDataFrame, column_map: dict[str, str | None], rulebook: dict,
                   value_overrides: dict | None = None) -> gpd.GeoDataFrame:
     """Build the standardised delivery: canonical columns + <attr>__raw + OBJEKT."""
     value_overrides = value_overrides or {}
     out = gpd.GeoDataFrame(geometry=gdf.geometry.values, crs=gdf.crs)
-    idc = find_id_column(gdf)
-    out["OBJEKT"] = gdf[idc].astype(str).values if idc else [f"L{i+1:04d}" for i in range(len(gdf))]
+    out["OBJEKT"] = working_object_ids(gdf)
     for attr, cfg in rulebook["attributes"].items():
         col = column_map.get(attr)
         if not col or col not in gdf.columns:
