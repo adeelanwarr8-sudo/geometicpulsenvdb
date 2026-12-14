@@ -77,3 +77,20 @@ ROADMAP_EN = [
     "Reference network from the national open-data service",
     "Supplier letters in the country's language",
 ]
+
+# Validation profile is independent of geographic jurisdiction.
+VALIDATION_PROFILES = {
+    "general": {"sv": "Allmän GIS-validering", "en": "General GIS Validation",
+                "rulebook": "general-gis-0.1", "reference_required": False},
+    "nvdb": {"sv": "NVDB – Sverige", "en": "NVDB — Sweden",
+             "rulebook": "legacy-nvdb-prototype", "reference_required": True},
+}
+DEFAULT_VALIDATION_PROFILE = "general"
+
+
+def reset_profile_state(state):
+    """Discard all case/widget results on profile change; retain only global settings."""
+    keep = {"ui_language", "ui_country", "ui_validation_profile"}
+    for key in list(state.keys()):
+        if key not in keep:
+            del state[key]

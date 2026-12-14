@@ -26,7 +26,9 @@ from gp_mapping import (profile_from_json, profile_to_json, suggest_mapping, unm
 from gp_fix import FixOptions, apply_fixes, manual_candidates
 from gp_mapping import _value_matches
 from gp_pipeline import check_std, run_check
-from gp_profiles import MOCK_CHANGES, MOCK_FINDINGS, PROFILES, ROADMAP_EN, ROADMAP_SV
+from gp_profiles import (MOCK_CHANGES, MOCK_FINDINGS, PROFILES, ROADMAP_EN, ROADMAP_SV,
+                         VALIDATION_PROFILES, DEFAULT_VALIDATION_PROFILE, reset_profile_state)
+from gp_general_ui import render_general
 from gp_readers import DeliveryError, read_delivery
 from gp_reference import build_from_lastkajen, load_compact
 from gp_report import (completion_letter, corrected_package, correction_notice, export_package,
@@ -283,7 +285,6 @@ def chg_tone(n, tone):
 def footer(lang):
     st.markdown(f'<div class="gp-footer">GeometicPulse · {t("app_sub", lang)}</div>', unsafe_allow_html=True)
 
-RB = load_rulebook()
 MAP_H = 480
 
 
@@ -475,6 +476,10 @@ def digest(*parts) -> str:
 
 # ------------------------------------------------------------------ sidebar
 ss = st.session_state
+
+def reset_for_profile():
+    reset_profile_state(st.session_state)
+
 with st.sidebar:
     st.markdown(f'<div class="gp-side-brand"><b>GeometicPulse</b><br><span>{t("brand_sub", "en" if ss.get("ui_language") == "English" else "sv")}</span></div>', unsafe_allow_html=True)
     case_slot = st.container(key="active-case")
@@ -485,10 +490,27 @@ with settings:
     st.subheader(t("country_head", L))
     COUNTRY = st.selectbox(t("country_head", L), list(PROFILES), label_visibility="collapsed",
                            format_func=lambda c: PROFILES[c]["label_sv" if L == "sv" else "label_en"],
-                           help=t("country_help", L), key="ui_country")
-    if PROFILES[COUNTRY].get("basis"):
+                           help=tt("Geografisk jurisdiktion, separat från valideringsprofilen.", "Geographic jurisdiction, independent of validation profile."), key="ui_country",
+                           on_change=reset_for_profile)
+    validation_profile = st.selectbox(tt("Valideringsprofil", "Validation profile"),
+        list(VALIDATION_PROFILES), index=list(VALIDATION_PROFILES).index(DEFAULT_VALIDATION_PROFILE),
+        format_func=lambda p: VALIDATION_PROFILES[p][L], key="ui_validation_profile",
+        on_change=reset_for_profile)
+    st.caption(VALIDATION_PROFILES[validation_profile]["rulebook"])
+    st.caption(tt("Byte av profil eller land återställer det aktiva ärendet.", "Changing profile or country resets the active case."))
+    if validation_profile == "nvdb" and PROFILES[COUNTRY].get("basis"):
         st.caption(t("country_basis", L))
 PROF = PROFILES[COUNTRY]
+if validation_profile == "general":
+    general_banner = dict(PROF, database="GIS", crs=tt("Obunden CRS", "CRS independent"))
+    banner(L, general_banner)
+    render_general(L, case_slot, nav_slot)
+    footer(L)
+    st.stop()
+if COUNTRY != "SE":
+    st.warning(tt("NVDB-profilen gäller Sverige. Välj Sverige för befintligt NVDB-arbetsflöde.",
+                  "The NVDB profile applies to Sweden. Select Sweden for the existing NVDB workflow."))
+    st.caption(tt("Nedan visas endast den tidigare landsförhandsvisningen.", "The legacy country preview below is illustrative only."))
 
 
 def render_mockup():
@@ -537,6 +559,7 @@ if PROF["status"] != "aktiv":
     render_mockup()
     st.stop()
 
+RB = load_rulebook()
 with settings:
     st.subheader(t("ref_head", L))
     ref_mode = st.radio(" ", ["demo", "upload"], format_func=lambda v: t("ref_" + v, L), key="ui_ref_mode", label_visibility="collapsed")
